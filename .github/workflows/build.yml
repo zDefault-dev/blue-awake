@@ -1,0 +1,94 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+  public:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+      - run: shellcheck build.sh install.sh uninstall.sh
+
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build for Apple silicon and Intel
+        run: |
+          ./build.sh
+          codesign --verify --strict "build/Blue Awake.app"
+          lipo "build/Blue Awake.app/Contents/MacOS/Blue Awake" -verify_arch arm64 x86_64
+          "build/Blue Awake.app/Contents/MacOS/Blue Awake" --check
+
+      - name: Switch on, switch off, then crash
+        run: |
+          "build/Blue Awake.app/Contents/MacOS/Blue Awake" --selftest > result.txt &
+          sleep 14
+          cat result.txt; pmset -g | grep -i sleepdisabled || echo "SleepDisabled is not set"
+          grep -q "^on: sleep disabled true, Staying awake / You can close" result.txt
+          grep -q "^off: sleep disabled false, Normal sleep" result.txt
+          grep -q "^on again: sleep disabled true" result.txt
+          "build/Blue Awake.app/Contents/MacOS/Blue Awake" --check | grep -q "sleep disabled: false"
+
+      - name: Pack
+        run: |
+          mkdir release
+          ditto -c -k --keepParent "build/Blue Awake.app" release/Blue-Awake.zip
+          cd release && shasum -a 256 Blue-Awake.zip > Blue-Awake.zip.sha256
+
+      - name: Install it like a user, then remove it
+        run: |
+          BLUE_AWAKE_FROM="file://$PWD/release" bash < install.sh
+          sleep 3
+          pgrep -x "Blue Awake"
+          test -d "/Applications/Blue Awake.app"
+          bash < uninstall.sh | tee gone.txt
+          grep -q "sleeps as usual" gone.txt
+          test ! -e "/Applications/Blue Awake.app"
+          ! pgrep -x "Blue Awake"
+
+      - name: Draw the pictures
+        run: |
+          mkdir pictures
+          "build/Blue Awake.app/Contents/MacOS/Blue Awake" --shot pictures
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blue-awake
+          path: |
+            release
+            pictures
+
+  # A new VERSION in build.sh becomes a new release, once the repository is public.
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !github.event.repository.private
+    needs: [scripts, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: blue-awake
+      - name: Create the release if this version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' build.sh)"
+          test -n "$version"
+          if gh release view "v$version" >/dev/null 2>&1; then echo "$version is already released."; exit 0; fi
+          gh release create "v$version" release/Blue-Awake.zip release/Blue-Awake.zip.sha256 --target "$GITHUB_SHA" --title "Blue Awake $version" --notes-file .github/release-notes.md
