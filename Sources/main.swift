@@ -24,8 +24,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.action = #selector(clicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         self.item = item
-        keeper.onChange = { [weak self] in self?.drawItem() }
+        keeper.onChange = { [weak self] in
+            self?.drawItem()
+            Remote.record(on: self?.keeper.isOn ?? false)
+        }
         drawItem()
+        Remote.record(on: false)
+        Remote.listen { [weak self] on in
+            guard let keeper = self?.keeper else { return }
+            if on { keeper.turnOn() } else { keeper.turnOff() }
+        }
+        if arguments.contains(Remote.startOn) { keeper.turnOn() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -141,6 +150,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         host.cacheDisplay(in: host.bounds, to: bitmap)
         do { try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path)) } catch { print(error.localizedDescription) }
     }
+}
+
+// "Blue Awake --on" and "--off" flip the switch of the running app from a script, then end at once.
+if let on = Remote.wish(in: CommandLine.arguments) {
+    Remote.send(on)
+    exit(0)
 }
 
 let app = NSApplication.shared

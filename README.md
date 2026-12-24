@@ -55,6 +55,10 @@ If you quit the app or it crashes, your Mac sleeps as usual again.
 > [!WARNING]
 > Do not put your MacBook into a bag while Blue Awake is on and the lid is closed. It can get hot.
 
+## From a script
+
+`"/Applications/Blue Awake.app/Contents/MacOS/Blue Awake" --on` and `--off` flip the switch of the running app. The state is in `~/Library/Application Support/Blue Awake/state.json`.
+
 ## Why it asks for your password
 
 macOS only lets an administrator change what happens when the lid is closed. That is why the normal macOS password window appears when you switch it on. Blue Awake never sees your password and never saves it. Switching off needs no password.
